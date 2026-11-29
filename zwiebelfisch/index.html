@@ -19,7 +19,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo+Black&family=Archivo+Narrow:wght@500;700&family=Archivo:wght@400;600&display=swap">
 <style>
-  /* Layout: the board is the page. Canvas first, a narrow control rail beside it; on phones the rail stacks under the board. */
+  /* Layout: the board is the page. Desktop: board left, title and controls in a column on the right. Tablet and phone: stacked. */
   :root {
     --bg: #e6e3dc; --panel: #f4f2ee; --fg: #1a191c; --muted: #67635c; --line: #d0cbc1; --accent: #c3401e; --on-accent: #fff8f2;
     --display: "Archivo Black", "Arial Black", Impact, sans-serif;
@@ -32,54 +32,86 @@
   :root[data-theme="dark"] { --bg: #141416; --panel: #1e1e21; --fg: #ebe7df; --muted: #a29d94; --line: #35343a; --accent: #ff7a52; --on-accent: #1a0d07; color-scheme: dark; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { background: var(--bg); color: var(--fg); font: 400 15px/1.45 var(--body); }
-  .app { max-width: 1280px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 18px 40px; display: grid; gap: 14px; }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-  h1 { font: 400 clamp(26px, 6vw, 38px)/1 var(--display); letter-spacing: -0.01em; margin: 0; }
-  .home { font: 500 13px/1 var(--narrow); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-decoration: none; }
-  .home:hover { color: var(--fg); }
-  header p { margin: 0; color: var(--muted); font-size: 14px; max-width: 60ch; }
-  .layout { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); align-items: start; }
-  @media (min-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr) 300px; } .rail { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); } }
-  .stage { display: grid; gap: 8px; justify-items: center; min-width: 0; }
-  canvas { display: block; max-width: 100%; max-height: 78vh; width: auto; height: auto; touch-action: none; cursor: grab; border-radius: 2px; box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 10px 30px rgba(0,0,0,.10); }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--fg); font: 400 14px/1.45 var(--body); -webkit-text-size-adjust: 100%; }
+
+  /* Phone first: title, board, then the controls in one column. */
+  .app { display: grid; grid-template-areas: "head" "stage" "rail"; gap: 14px; padding: max(14px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(28px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+  .head { grid-area: head; display: grid; gap: 4px; }
+  h1 { font: 400 24px/1 var(--display); letter-spacing: -0.01em; margin: 0; }
+  .head p { margin: 0; color: var(--muted); font-size: 13px; max-width: 52ch; }
+  .stage { grid-area: stage; display: grid; gap: 8px; justify-items: center; align-content: center; min-width: 0; }
+  canvas { display: block; max-width: 100%; max-height: 64vh; max-height: 64svh; width: auto; height: auto; touch-action: none; cursor: grab; box-shadow: 0 1px 2px rgba(0,0,0,.1), 0 8px 24px rgba(0,0,0,.08); }
   canvas.dragging { cursor: grabbing; }
-  .meta { display: flex; gap: 14px; font: 500 12px/1 var(--narrow); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .rail { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; display: grid; gap: 14px; min-width: 0; }
-  .group { display: grid; gap: 8px; }
-  .label { font: 700 11px/1 var(--narrow); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
-  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-  .seg button { font: 600 13px/1 var(--body); padding: 10px 6px; border: 0; background: transparent; color: var(--fg); cursor: pointer; min-height: 40px; }
-  .seg button + button { border-left: 1px solid var(--line); }
-  .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
-  .chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .chips button { font: 600 13px/1.1 var(--body); padding: 9px 4px; min-height: 40px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; }
-  .chips button:hover { border-color: var(--fg); }
-  .chips button[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
-  .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .ways button { display: flex; align-items: center; gap: 8px; font: 600 13px/1.1 var(--body); padding: 8px; min-height: 40px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); cursor: pointer; text-align: left; min-width: 0; }
-  .ways button:hover { border-color: var(--fg); }
-  .ways button[aria-pressed="true"] { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
-  .ways .chip { display: grid; grid-template-columns: 1fr 1fr; width: 26px; height: 26px; flex: none; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
-  .ways .chip i { display: block; }
-  .ways .chip i:first-child { grid-row: span 2; }
-  .ways .nm { min-width: 0; overflow-wrap: anywhere; }
-  .custom { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
-  .custom label { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; cursor: pointer; }
-  .custom input { width: 34px; height: 30px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: transparent; cursor: pointer; }
-  .custom.on span { color: var(--accent); }
-  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .btn { font: 600 14px/1 var(--body); padding: 12px 10px; min-height: 44px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; }
+  .meta { display: flex; gap: 12px; font: 500 11px/1 var(--narrow); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rail { grid-area: rail; display: grid; gap: 16px; align-content: start; align-items: start; min-width: 0; }
+  .group { display: grid; gap: 7px; min-width: 0; }
+  .label { font: 700 10.5px/1 var(--narrow); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .actions { display: flex; gap: 6px; }
+  .actions .btn { flex: 1 1 auto; padding: 0 10px; }
+
+  /* Controls: compact by default, roomier where fingers are used. */
+  .btn, .seg button, .chips button, .ways button { --h: 34px; }
+  @media (pointer: coarse) { .btn, .seg button, .chips button, .ways button { --h: 42px; } }
+  .btn { font: 600 13px/1 var(--body); padding: 0 8px; min-height: var(--h); border-radius: 5px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; white-space: nowrap; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
   .btn:hover { border-color: var(--fg); }
   .btn.primary:hover { filter: brightness(1.06); border-color: var(--accent); }
-  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .sliders { display: grid; gap: 12px; }
-  .row { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
-  .row label { font-size: 13px; font-weight: 600; }
-  .row output { font: 500 13px/1 var(--narrow); color: var(--muted); font-variant-numeric: tabular-nums; }
-  .row input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); height: 26px; }
-  .hint { margin: 0; font-size: 13px; color: var(--muted); }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  .seg button { font: 600 12.5px/1 var(--body); padding: 0 6px; border: 0; background: transparent; color: var(--fg); cursor: pointer; min-height: var(--h); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+  .chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+  .chips button { font: 600 12.5px/1.1 var(--body); padding: 0 4px; min-height: var(--h); border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--fg); cursor: pointer; }
+  .chips button:hover { border-color: var(--fg); }
+  .chips button[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+  .ways { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .ways button { display: flex; align-items: center; gap: 7px; font: 600 12.5px/1.1 var(--body); padding: 4px 6px; min-height: var(--h); border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--fg); cursor: pointer; text-align: left; min-width: 0; }
+  .ways button:hover { border-color: var(--fg); }
+  .ways button[aria-pressed="true"] { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+  .ways .chip { display: grid; grid-template-columns: 1fr 1fr; width: 20px; height: 20px; flex: none; border-radius: 3px; overflow: hidden; border: 1px solid var(--line); }
+  .ways .chip i { display: block; }
+  .ways .chip i:first-child { grid-row: span 2; }
+  .ways .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .custom { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .custom label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .custom input { width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: transparent; cursor: pointer; }
+  .custom.on span { color: var(--accent); }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* One line per slider: name, track, value. */
+  .sliders { display: grid; gap: 2px; }
+  .row { display: grid; grid-template-columns: 104px minmax(0, 1fr) 40px; gap: 10px; align-items: center; }
+  .row label { font-size: 12.5px; font-weight: 600; order: 0; }
+  .row input { order: 1; width: 100%; margin: 0; accent-color: var(--accent); height: 28px; }
+  .row output { order: 2; text-align: right; font: 500 12.5px/1 var(--narrow); color: var(--muted); font-variant-numeric: tabular-nums; }
+  @media (pointer: coarse) { .row input { height: 36px; } }
+  .hint { margin: 0; font-size: 12px; color: var(--muted); max-width: 52ch; }
+  .home { justify-self: start; font: 500 11px/1 var(--narrow); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); text-decoration: none; opacity: .75; }
+  .home:hover { color: var(--fg); opacity: 1; }
+
+  /* Tablet: board on top, controls in two columns beneath. */
+  @media (min-width: 640px) {
+    .app { gap: 18px; padding-inline: max(24px, env(safe-area-inset-left, 0px)) max(24px, env(safe-area-inset-right, 0px)); }
+    h1 { font-size: 28px; }
+    canvas { max-height: 70vh; max-height: 70svh; }
+    .rail { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 28px; max-width: 760px; width: 100%; justify-self: center; }
+    .rail .wide { grid-column: 1 / -1; }
+    .rail .tall { grid-row: span 3; }
+    .head { justify-self: center; width: 100%; max-width: 760px; }
+  }
+
+  /* Desktop: the board fills the window; title and controls scroll in a column on the right. */
+  @media (min-width: 1000px) {
+    html, body { height: 100%; }
+    .app { height: 100vh; height: 100dvh; padding: 0; gap: 0; grid-template-columns: minmax(0, 1fr) 324px; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "stage head" "stage rail"; }
+    .stage { padding: 28px 32px; height: 100%; box-sizing: border-box; }
+    canvas { max-height: calc(100dvh - 82px); }
+    .head, .rail { max-width: none; border-left: 1px solid var(--line); background: var(--panel); }
+    .head { padding: 22px 18px 0; gap: 6px; }
+    h1 { font-size: 26px; }
+    .rail .tall { grid-row: auto; }
+    .rail { grid-template-columns: minmax(0, 1fr); gap: 18px; padding: 18px 18px 24px; overflow-y: auto; height: 100%; box-sizing: border-box; }
+  }
   .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); transform: translateX(-50%); background: var(--fg); color: var(--bg); font: 600 13px/1 var(--body); padding: 10px 14px; border-radius: 99px; pointer-events: none; }
   .sheet { position: fixed; inset: 0; background: rgba(10,10,12,.82); display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); z-index: 20; }
   .sheet-inner { display: grid; gap: 12px; justify-items: center; max-width: 100%; }
@@ -89,55 +121,57 @@
 </style>
 
 <div class="app">
-  <header>
-    <h1>Zwiebelfisch</h1><a class="home" href="/">jontoews.com</a>
-    <p>Printer’s slang for a letter set back in the wrong place. A printed sheet, cut into tiles and put back wrong. Tap a tile to turn it. Drag a tile onto another to swap them.</p>
+  <header class="head">
+    <h1>Zwiebelfisch</h1>
+    <p>Printer’s slang for a letter set back in the wrong place. A printed sheet, cut into tiles and put back wrong. Tap a tile to turn it; drag one onto another to swap them.</p>
   </header>
-  <main class="layout">
-    <div class="stage">
-      <canvas id="cv" role="img" aria-label="A grid of tiles cut from a sheet of invented letterforms"></canvas>
-      <div class="meta"><span id="no">Sheet 2203</span><span id="dims">6 × 8 tiles</span></div>
+  <main class="stage">
+    <canvas id="cv" role="img" aria-label="A grid of tiles cut from a sheet of invented letterforms"></canvas>
+    <div class="meta"><span id="no">Sheet 2203</span><span id="dims">6 × 8 tiles</span></div>
+  </main>
+  <aside class="rail" aria-label="Controls">
+    <div class="actions wide">
+      <button class="btn primary" id="b-new" type="button">New</button>
+      <button class="btn" id="b-mix" type="button">Scramble</button>
+      <button class="btn" id="b-solve" type="button">Solve</button>
+      <button class="btn" id="b-save" type="button">Save PNG</button>
     </div>
-    <aside class="rail" aria-label="Controls">
-      <div class="group">
-        <span class="label" id="lab-style">Stock</span>
-        <div class="chips" role="group" aria-labelledby="lab-style" id="styles"></div>
+    <div class="group">
+      <span class="label" id="lab-style">Stock</span>
+      <div class="chips" role="group" aria-labelledby="lab-style" id="styles"></div>
+    </div>
+    <div class="group">
+      <span class="label" id="lab-way">Colour</span>
+      <div class="ways" role="group" aria-labelledby="lab-way" id="ways"></div>
+      <div class="custom" id="custom">
+        <label for="c-paper"><input type="color" id="c-paper"><span>Paper</span></label>
+        <label for="c-ink"><input type="color" id="c-ink"><span>Ink</span></label>
+        <label for="c-accent" id="lab-accent"><input type="color" id="c-accent"><span>Accent</span></label>
       </div>
-      <div class="actions">
-        <button class="btn primary" id="b-new" type="button">New forms</button>
-        <button class="btn" id="b-mix" type="button">Scramble</button>
-        <button class="btn" id="b-solve" type="button">Solve</button>
-        <button class="btn" id="b-save" type="button">Save PNG</button>
+    </div>
+    <div class="group">
+      <span class="label" id="lab-tap">Tap a tile to</span>
+      <div class="seg" role="group" aria-labelledby="lab-tap" id="taps">
+        <button type="button" data-tap="turn" aria-pressed="true">Turn 90°</button>
+        <button type="button" data-tap="flip" aria-pressed="false">Flip</button>
       </div>
-      <div class="group">
-        <span class="label" id="lab-way">Colour</span>
-        <div class="ways" role="group" aria-labelledby="lab-way" id="ways"></div>
-        <div class="custom" id="custom">
-          <label for="c-paper"><input type="color" id="c-paper"><span>Paper</span></label>
-          <label for="c-ink"><input type="color" id="c-ink"><span>Ink</span></label>
-          <label for="c-accent" id="lab-accent"><input type="color" id="c-accent"><span>Accent</span></label>
-        </div>
-      </div>
-      <div class="group">
-        <span class="label" id="lab-tap">Tap a tile to</span>
-        <div class="seg" role="group" aria-labelledby="lab-tap" id="taps">
-          <button type="button" data-tap="turn" aria-pressed="true">Turn 90°</button>
-          <button type="button" data-tap="flip" aria-pressed="false">Flip</button>
-        </div>
-      </div>
+    </div>
+    <div class="group tall">
+      <span class="label">Sheet</span>
       <div class="sliders">
         <div class="row"><label for="s-cols">Columns</label><output id="o-cols" for="s-cols"></output><input id="s-cols" type="range" min="2" max="14" step="1"></div>
         <div class="row"><label for="s-rows">Rows</label><output id="o-rows" for="s-rows"></output><input id="s-rows" type="range" min="2" max="18" step="1"></div>
-        <div class="row"><label for="s-turn">Turned tiles</label><output id="o-turn" for="s-turn"></output><input id="s-turn" type="range" min="0" max="100" step="1"></div>
-        <div class="row"><label for="s-swap">Swapped tiles</label><output id="o-swap" for="s-swap"></output><input id="s-swap" type="range" min="0" max="100" step="1"></div>
+        <div class="row"><label for="s-turn">Turned</label><output id="o-turn" for="s-turn"></output><input id="s-turn" type="range" min="0" max="100" step="1"></div>
+        <div class="row"><label for="s-swap">Swapped</label><output id="o-swap" for="s-swap"></output><input id="s-swap" type="range" min="0" max="100" step="1"></div>
         <div class="row"><label for="s-size">Form size</label><output id="o-size" for="s-size"></output><input id="s-size" type="range" min="0.5" max="3" step="0.05"></div>
-        <div class="row"><label for="s-count">Forms per sheet</label><output id="o-count" for="s-count"></output><input id="s-count" type="range" min="1" max="14" step="1"></div>
+        <div class="row"><label for="s-count">Forms</label><output id="o-count" for="s-count"></output><input id="s-count" type="range" min="1" max="14" step="1"></div>
         <div class="row"><label for="s-gap">Gap</label><output id="o-gap" for="s-gap"></output><input id="s-gap" type="range" min="0" max="12" step="1"></div>
         <div class="row"><label for="s-grain">Wear</label><output id="o-grain" for="s-grain"></output><input id="s-grain" type="range" min="0" max="100" step="1"></div>
       </div>
-      <p class="hint">Sliders and colours keep the same sheet. New forms draws a fresh sheet; Scramble deals a new arrangement. Pick Paper, Ink or Accent to set your own colours.</p>
-    </aside>
-  </main>
+    </div>
+    <p class="hint">Sliders and colours keep the same sheet. New draws a fresh sheet; Scramble deals a new arrangement.</p>
+    <a class="home" href="/">jontoews.com</a>
+  </aside>
 </div>
 <div class="sheet" id="sheet" hidden>
   <div class="sheet-inner">
@@ -163,23 +197,23 @@ const pick = (r, a) => a[Math.floor(r() * a.length)];
 // Each stock: tile papers, the ink printed over them, the board the tiles sit on, and slider defaults.
 const STOCKS = {
   press:   { name: 'Letterpress', paint: letters, uses: ['size', 'count'], papers: ['#efe8d7', '#f4f0e6', '#e3d7bd', '#d5bf99', '#e9e6dc', '#ddd2bd'], ink: '#16130e', board: '#e9e1cd', seam: 'rgba(40,30,15,.22)',
-             d: { cols: 6, rows: 8, turn: 55, swap: 30, size: 1.0, count: 5, gap: 5, grain: 40 } },
+             d: { cols: 6, rows: 8, turn: 55, swap: 30, size: 1.0, count: 5, gap: 0, grain: 40 } },
   stencil: { name: 'Stencil', paint: letters, uses: ['size', 'count'], dark: true, streaks: true, papers: ['#b2461f', '#a53e1a', '#bc5127', '#9b3918', '#b84b22'], ink: '#efe3cc', board: '#3a190e', seam: 'rgba(20,6,0,.45)',
-             d: { cols: 7, rows: 10, turn: 20, swap: 15, size: 1.0, count: 9, gap: 2, grain: 65 } },
+             d: { cols: 7, rows: 10, turn: 20, swap: 15, size: 1.0, count: 9, gap: 0, grain: 65 } },
   wedge:   { name: 'Wedge', paint: wedges, uses: [], dark: true, papers: ['#252a3a'], ink: '#e9dec4', accent: '#d9462a', board: '#e9dec4', seam: 'rgba(15,18,30,.35)',
              d: { cols: 6, rows: 8, turn: 100, swap: 0, size: 1, count: 2, gap: 0, grain: 30 } },
   hatch:   { name: 'Hatch', paint: hatch, uses: ['size', 'count'], papers: ['#efe9dc', '#ebe3d0', '#f3efe6'], ink: '#19191c', board: '#e4dccb', seam: 'rgba(30,30,30,.2)',
-             d: { cols: 6, rows: 8, turn: 60, swap: 25, size: 1.0, count: 6, gap: 4, grain: 25 } },
+             d: { cols: 6, rows: 8, turn: 60, swap: 25, size: 1.0, count: 6, gap: 0, grain: 25 } },
   bands:   { name: 'Bands', paint: bands, uses: ['size', 'count'], papers: ['#efe6d2'], ink: '#1f5d85', accent: '#c9452c', board: '#efe6d2', seam: 'rgba(20,50,80,.22)',
              d: { cols: 6, rows: 8, turn: 50, swap: 20, size: 1.0, count: 8, gap: 0, grain: 20 } },
   halftone:{ name: 'Halftone', paint: halftone, uses: ['size', 'count'], papers: ['#ebe6d8', '#e6e0cf', '#efeadf'], ink: '#151515', accent: '#d63b27', board: '#d9d2c0', seam: 'rgba(0,0,0,.2)',
-             d: { cols: 7, rows: 9, turn: 45, swap: 30, size: 1.2, count: 3, gap: 3, grain: 12 } },
+             d: { cols: 7, rows: 9, turn: 45, swap: 30, size: 1.2, count: 3, gap: 0, grain: 12 } },
   contour: { name: 'Contour', paint: contour, uses: ['size'], papers: ['#e8dcbf', '#e3d5b4', '#ece2c9'], ink: '#3e2c1c', accent: '#86aabd', board: '#c9bb9a', seam: 'rgba(60,40,20,.25)',
-             d: { cols: 6, rows: 8, turn: 40, swap: 35, size: 1.0, count: 4, gap: 5, grain: 10 } },
+             d: { cols: 6, rows: 8, turn: 40, swap: 35, size: 1.0, count: 4, gap: 0, grain: 10 } },
   score:   { name: 'Score', paint: score, uses: ['size', 'count'], papers: ['#f1ebdc', '#ebe2cc', '#f4f0e6', '#e3d6b8'], ink: '#17140f', board: '#e8e0cc', seam: 'rgba(40,30,15,.22)',
-             d: { cols: 6, rows: 8, turn: 50, swap: 30, size: 1.0, count: 4, gap: 4, grain: 30 } },
+             d: { cols: 6, rows: 8, turn: 50, swap: 30, size: 1.0, count: 4, gap: 0, grain: 30 } },
   road:    { name: 'Road', paint: road, uses: ['size', 'count'], dark: true, speckle: true, papers: ['#3a3a3c', '#343436', '#3f3f41', '#2f3031'], ink: '#eeeae0', accent: '#f0bd2c', board: '#1c1c1e', seam: 'rgba(0,0,0,.5)',
-             d: { cols: 6, rows: 8, turn: 50, swap: 20, size: 1.0, count: 5, gap: 3, grain: 45 } },
+             d: { cols: 6, rows: 8, turn: 50, swap: 20, size: 1.0, count: 5, gap: 0, grain: 45 } },
 };
 // Colourways per stock. The first takes the stock's own colours; the rest override papers, ink and accent.
 const WAYS = {
