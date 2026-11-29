@@ -197,7 +197,7 @@ const pick = (r, a) => a[Math.floor(r() * a.length)];
 // Each stock: tile papers, the ink printed over them, the board the tiles sit on, and slider defaults.
 const STOCKS = {
   press:   { name: 'Letterpress', paint: letters, uses: ['size', 'count'], papers: ['#efe8d7', '#f4f0e6', '#e3d7bd', '#d5bf99', '#e9e6dc', '#ddd2bd'], ink: '#16130e', board: '#e9e1cd', seam: 'rgba(40,30,15,.22)',
-             d: { cols: 6, rows: 8, turn: 55, swap: 30, size: 1.0, count: 5, gap: 0, grain: 40 } },
+             d: { cols: 6, rows: 8, turn: 55, swap: 30, size: 1.0, count: 8, gap: 0, grain: 40 } },
   stencil: { name: 'Stencil', paint: letters, uses: ['size', 'count'], dark: true, streaks: true, papers: ['#b2461f', '#a53e1a', '#bc5127', '#9b3918', '#b84b22'], ink: '#efe3cc', board: '#3a190e', seam: 'rgba(20,6,0,.45)',
              d: { cols: 7, rows: 10, turn: 20, swap: 15, size: 1.0, count: 9, gap: 0, grain: 65 } },
   wedge:   { name: 'Wedge', paint: wedges, uses: [], dark: true, papers: ['#252a3a'], ink: '#e9dec4', accent: '#d9462a', board: '#e9dec4', seam: 'rgba(15,18,30,.35)',
