@@ -552,7 +552,7 @@ function hzToTonePct(hz){ return clamp(100 * Math.log(hz/300) / Math.log(16000/3
 function toneWord(pct){ return pct<35 ? 'dark' : (pct>70 ? 'bright' : 'even'); }
 
 // The Grains-tab "Size" control — how much raw source material a grain is
-// built from (feeds both its own dry loop and whatever Effect is chosen —
+// built from (feeds both its own dry cut and whatever Effect is chosen —
 // see CollageEngine.introduce/regenerateGrainSource). Log-mapped like Tone,
 // since the perceptual jump from 30ms to 300ms is huge while 3s to 4s barely
 // registers. 30ms reads as pure granular dust; 6s is long enough to actually
@@ -1393,36 +1393,6 @@ class CollageEngine{
     });
   }
 
-  // loops only a crossfaded inner segment of a transform's render, since the
-  // transform's own one-shot fade-in/out would otherwise create a periodic
-  // swell-then-silence pulse when looped whole. corePct (0-1, default 0.7)
-  // is the person-facing "Size" control — how much of the render each loop
-  // cycle covers, centered in the buffer.
-  _makeLoopableCore(buffer, corePct){
-    const pct = clamp(corePct == null ? 0.7 : corePct, 0.05, 0.97);
-    const ctx = this.ctx;
-    const sr = buffer.sampleRate;
-    const total = buffer.length;
-    const start = Math.floor(total * (1-pct)/2);
-    const end = Math.floor(total * ((1-pct)/2 + pct));
-    // Never shorter than ~0.5s no matter how small a Size gets dialed —
-    // looping under a few hundred ms is exactly the audio-rate pitched-loop
-    // artifact this project deliberately eliminated from transformFreeze
-    // (see its own comment); Size changes how much of a render loops, not
-    // how short a loop is allowed to get.
-    const coreLen = Math.max(Math.floor(sr*0.5), end-start);
-    const out = ctx.createBuffer(1, coreLen, sr);
-    const src = buffer.getChannelData(0);
-    const dst = out.getChannelData(0);
-    for(let i=0;i<coreLen;i++){ dst[i] = src[start+i] || 0; }
-    const fadeLen = Math.min(Math.floor(sr*0.05), Math.floor(coreLen/4));
-    for(let i=0;i<fadeLen;i++){
-      const g = i/fadeLen;
-      dst[i] *= g; dst[coreLen-1-i] *= g;
-    }
-    return out;
-  }
-
   // slow, independently-timed wandering pan so residents don't collapse to
   // fixed points in the stereo field — each glide picks its own random
   // target and duration, then reschedules itself, so many residents drift
@@ -1479,9 +1449,71 @@ class CollageEngine{
   // (natural fade, cap eviction, manual release) shares it rather than each
   // repeating the same pair of try/catch stops.
   _stopResidentSources(g, when){
-    try{ g.wetSource.stop(when); }catch(e){}
-    try{ g.drySource.stop(when); }catch(e){}
+    this._haltEntries(g, when);
     try{ g.vibrato.stop(when); }catch(e){}
+  }
+
+  // A resident used to loop its sound back to back: the wet side a 70%
+  // core of its render, the dry side the grain-length slice of the
+  // recording (40ms-2.2s). Looped, a slice that short IS a beat, and once
+  // Amount was randomized per grain (so about half the residents lean dry)
+  // the collage turned into one short clip stuttering. Each side now plays
+  // as overlapping one-shot ENTRIES instead: the whole render, or a long
+  // stretch of the recording from a random point, each with its own
+  // equal-power fades, the next one starting partway through this one at
+  // an irregular time. Several residents doing this at once is the layered
+  // bed; no fixed period anywhere for the ear to lock onto.
+  _startEntries(g, side){
+    const ctx = this.ctx;
+    const gen = g._gen;
+    const step = () => {
+      if(g._gen !== gen) return;
+      const buf = side === 'wet' ? g._wetBuf : g._dryBuf;
+      const rate = side === 'wet' ? g._rate : g._dryRate;
+      let offset = 0, segLen = buf.duration;
+      if(side === 'dry'){
+        segLen = clamp(buf.duration*randRange(0.6, 1), Math.min(buf.duration, 3), buf.duration);
+        offset = randRange(0, Math.max(0, buf.duration - segLen));
+      }
+      const realDur = segLen / rate;
+      const fade = side === 'dry' ? Math.min(randRange(0.6, 1.5), realDur*0.3) : Math.min(0.05, realDur*0.1);
+      const t = Math.max(ctx.currentTime + 0.02, g._nextEntry[side] || 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buf; src.playbackRate.value = rate;
+      g.vibratoDepth.connect(src.detune);
+      const eg = ctx.createGain(); eg.gain.value = 0;
+      src.connect(eg); eg.connect(side === 'wet' ? g.wetGain : g.dryGain);
+      eg.gain.setValueCurveAtTime(equalPowerCurve(true), t, fade);
+      eg.gain.setValueCurveAtTime(equalPowerCurve(false), t+realDur-fade, fade);
+      src.start(t, offset, segLen);
+      g._entries.add(src);
+      src.onended = () => {
+        g._entries.delete(src);
+        try{ g.vibratoDepth.disconnect(src.detune); }catch(e){}
+        eg.disconnect();
+      };
+      if(side === 'wet') g.wetSource = src; else g.drySource = src;
+      const next = t + realDur*randRange(0.55, 0.9);
+      g._nextEntry[side] = next;
+      g._entryTimers[side] = setTimeout(step, Math.max(50, (next - ctx.currentTime - 0.5)*1000));
+    };
+    step();
+  }
+
+  _haltEntries(g, when){
+    g._gen = (g._gen || 0) + 1;
+    clearTimeout(g._entryTimers.wet); clearTimeout(g._entryTimers.dry);
+    g._entries.forEach(src => { try{ src.stop(when); }catch(e){} });
+  }
+
+  // Every sound lands on masterBus, so stacking six or ten layers would
+  // otherwise just get louder and lean on the compressor. Eases the bus
+  // down by roughly 1/sqrt(layers past the third) instead.
+  _changed(){
+    const n = this.residents.length + this.transients.length*0.5;
+    const target = 1 / Math.sqrt(Math.max(1, n/3));
+    this.masterBus.gain.setTargetAtTime(target, this.ctx.currentTime, 1.5);
+    if(this.onResidentsChanged) this.onResidentsChanged();
   }
 
   // A resident under the cap could otherwise live for the entire session —
@@ -1504,7 +1536,7 @@ class CollageEngine{
       holder.gain.gain.setValueAtTime(holder.gain.gain.value, t);
       holder.gain.gain.linearRampToValueAtTime(0, t+3);
       this._stopResidentSources(holder, t+3.2);
-      if(this.onResidentsChanged) this.onResidentsChanged();
+      this._changed();
       log('fell loose', holder.label + ' fades out on its own after a while.', true, { grainId: holder.id, forager: holder.forager, kind:'resident', label: holder.label, reason:'natural-fade' });
     };
     holder.fadeTimer = setTimeout(check, randRange(180, 420)*1000);
@@ -1565,7 +1597,7 @@ class CollageEngine{
 
   // Re-renders a resident's own already-kept sound from scratch — a
   // different Effect (transform) on the SAME raw source material, a
-  // different Size (how much raw material both the dry loop AND the
+  // different Size (how much raw material both the dry cut AND the
   // transform's input are built from), or both — without touching anything
   // downstream of the dry/wet mix (volume, tone, pan, lock, mute all live
   // on nodes after it and are untouched). Always rebuilds BOTH the dry and
@@ -1597,19 +1629,10 @@ class CollageEngine{
       // Same formula the original arrival used — a manual Effect/Size swap
       // is treated as this specific, already-kept grain arriving again.
       const newEnvLevel = randRange(0.45, 0.7) * wetNormGain * (0.85 + rating*0.3);
-      const wetCore = this._makeLoopableCore(wetProcessed);
-      const dryNormGain = computeNormalizationGain(rawSlice) || 1;
+      const drySlice = extractGrain(this.ctx, g.rawContext, 0, dryCutSec(clampedDur, g.rawContext));
+      const dryNormGain = computeNormalizationGain(drySlice) || 1;
 
       const ctx = this.ctx;
-      const newWetSrc = ctx.createBufferSource();
-      newWetSrc.buffer = wetCore;
-      newWetSrc.loop = true;
-      newWetSrc.playbackRate.value = g.wetSource.playbackRate.value;
-
-      const newDrySrc = ctx.createBufferSource();
-      newDrySrc.buffer = rawSlice;
-      newDrySrc.loop = true;
-      newDrySrc.playbackRate.value = g.drySource.playbackRate.value;
 
       // A brief dip-and-recover around the actual swap, same reasoning as
       // every other envelope move in this engine — a hard cut to new
@@ -1620,22 +1643,13 @@ class CollageEngine{
       g.gain.gain.setValueAtTime(g.gain.gain.value, t);
       g.gain.gain.linearRampToValueAtTime(0, t+fade);
 
-      const oldWetSrc = g.wetSource, oldDrySrc = g.drySource;
       setTimeout(()=>{
-        try{ oldWetSrc.stop(); }catch(e){}
-        try{ oldDrySrc.stop(); }catch(e){}
-        // The vibrato oscillator/depth are long-running and shared across a
-        // grain's whole lifetime — reconnect them to both new sources'
-        // detune rather than building a fresh pair.
-        g.vibratoDepth.disconnect();
-        g.vibratoDepth.connect(newWetSrc.detune);
-        g.vibratoDepth.connect(newDrySrc.detune);
-        newWetSrc.connect(g.wetGain);
-        newDrySrc.connect(g.dryGain);
-        newWetSrc.start(this.ctx.currentTime);
-        newDrySrc.start(this.ctx.currentTime);
-        g.wetSource = newWetSrc;
-        g.drySource = newDrySrc;
+        this._haltEntries(g, this.ctx.currentTime);
+        g._wetBuf = wetProcessed;
+        g._dryBuf = drySlice;
+        g._nextEntry = { wet:0, dry:0 };
+        this._startEntries(g, 'wet');
+        this._startEntries(g, 'dry');
         g._transformName = transformName;
         g._grainDurSec = clampedDur;
         g._dryNormGain = dryNormGain;
@@ -1649,7 +1663,7 @@ class CollageEngine{
         g.gain.gain.cancelScheduledValues(t2);
         g.gain.gain.setValueAtTime(0, t2);
         g.gain.gain.linearRampToValueAtTime(newEnvLevel, t2+0.4);
-        if(this.onResidentsChanged) this.onResidentsChanged();
+        this._changed();
       }, fade*1000 + 10);
 
       return g;
@@ -1700,7 +1714,7 @@ class CollageEngine{
       try{ g.source.stop(t+1.4); }catch(e){}
       try{ g.vibrato.stop(t+1.4); }catch(e){}
     }
-    if(this.onResidentsChanged) this.onResidentsChanged();
+    this._changed();
     log('fell loose', g.label + ' let go by hand.', true, { grainId: g.id, forager: g.forager, kind: g.kind, label: g.label, reason: 'manual' });
   }
 
@@ -1709,10 +1723,8 @@ class CollageEngine{
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const id = this._nextId++;
-    const playBuffer = opts.takeRoot ? this._makeLoopableCore(buffer) : buffer;
-
     const src = ctx.createBufferSource();
-    src.buffer = playBuffer;
+    src.buffer = buffer;
     // Pitched well down (roughly -6 to -16 semitones) — the defining move of
     // this whole pass: round, soft, farty rather than bright and precise.
     src.playbackRate.value = randRange(0.4, 0.7);
@@ -1722,7 +1734,8 @@ class CollageEngine{
     const vibrato = ctx.createOscillator();
     vibrato.type = 'sine'; vibrato.frequency.value = randRange(0.2, 0.7);
     const vibratoDepth = ctx.createGain(); vibratoDepth.gain.value = randRange(20, 45);
-    vibrato.connect(vibratoDepth); vibratoDepth.connect(src.detune);
+    vibrato.connect(vibratoDepth);
+    if(!opts.takeRoot) vibratoDepth.connect(src.detune);
     vibrato.start(now);
 
     const env = ctx.createGain(); env.gain.value = 0;
@@ -1767,32 +1780,20 @@ class CollageEngine{
     this.duckExisting(id, opts.takeRoot ? 3.5 : 2.5, 0.15, 0.25, opts.takeRoot ? 1.8 : 1.0);
 
     if(opts.takeRoot){
-      // Two parallel sources feeding the same env, not one — the WET side
-      // (src, already-transformed, unchanged from before) and a DRY side
-      // built straight from the raw source material. An Effect Amount dial
-      // crossfades between them live (see setGrainEffectAmount); Size
-      // (see regenerateGrainSource) controls how much raw material both
-      // sides are even built from. extractGrain() already fades both its
-      // own edges toward zero, so the dry slice loops cleanly on its own —
-      // no separate loop-prep step needed the way the wet side needs
-      // _makeLoopableCore (a transform's render has its own one-shot
-      // fade-in/out that would otherwise pulse if looped whole).
+      // Two parallel sides feeding the same env: the WET side (the
+      // transform's render) and a DRY side, a long cut straight from the
+      // recording. Each plays as irregular overlapping entries (see
+      // _startEntries), never a loop. An Effect Amount dial crossfades
+      // between them live (see setGrainEffectAmount); Size (see
+      // regenerateGrainSource) controls how much raw material they're built from.
       const wetGain = ctx.createGain();
-      src.connect(wetGain); wetGain.connect(env);
-      src.loop = true;
-      src.start(now);
+      wetGain.connect(env);
 
       const rawContext = opts.rawContext || buffer;
       const grainDurSec = clamp(opts.grainDurSec || 0.2, 0.02, rawContext.duration - 0.01);
-      const drySlice = extractGrain(ctx, rawContext, 0, grainDurSec);
-      const drySrc = ctx.createBufferSource();
-      drySrc.buffer = drySlice;
-      drySrc.loop = true;
-      drySrc.playbackRate.value = src.playbackRate.value;
-      vibratoDepth.connect(drySrc.detune);
+      const drySlice = extractGrain(ctx, rawContext, 0, rawContext.duration - 0.01);
       const dryGain = ctx.createGain();
-      drySrc.connect(dryGain); dryGain.connect(env);
-      drySrc.start(now);
+      dryGain.connect(env);
 
       // Equal-power crossfade between the two, each independently
       // normalized first (dry material and a transform's render have
@@ -1805,8 +1806,10 @@ class CollageEngine{
       dryGain.gain.value = dryNormGain * Math.cos(amt*Math.PI/2);
 
       env.gain.linearRampToValueAtTime(level, now+fadeIn);
-      const resident = { id, kind:'resident', wetSource:src, drySource:drySrc, wetGain, dryGain, vibrato, vibratoDepth, gain:env, filt, padEq, duckGain, swellGain, userGain, pan, analyser, meterBuf, label: opts.label || 'unnamed grain', startedAt: now, sourceQuestion: opts.sourceQuestion, forager: opts.forager, panTimer:null, swellTimer:null, fadeTimer:null, muted:false, locked:false, rawContext, _transformName: opts.transformName || 'freeze', _grainDurSec: grainDurSec, _effectAmount: effectAmount, _dryNormGain: dryNormGain, _regenerating:false, _volPct:100, _tonePct:hzToTonePct(defaultToneHz), _filterType:'lowpass' };
+      const resident = { id, kind:'resident', wetSource:null, drySource:null, _wetBuf:buffer, _dryBuf:drySlice, _rate:src.playbackRate.value, _dryRate:randRange(0.7, 0.95), _entries:new Set(), _entryTimers:{}, _nextEntry:{ wet:0, dry:0 }, _gen:0, wetGain, dryGain, vibrato, vibratoDepth, gain:env, filt, padEq, duckGain, swellGain, userGain, pan, analyser, meterBuf, label: opts.label || 'unnamed grain', startedAt: now, sourceQuestion: opts.sourceQuestion, forager: opts.forager, panTimer:null, swellTimer:null, fadeTimer:null, muted:false, locked:false, rawContext, _transformName: opts.transformName || 'freeze', _grainDurSec: grainDurSec, _effectAmount: effectAmount, _dryNormGain: dryNormGain, _regenerating:false, _volPct:100, _tonePct:hzToTonePct(defaultToneHz), _filterType:'lowpass' };
       this.residents.push(resident);
+      this._startEntries(resident, 'wet');
+      this._startEntries(resident, 'dry');
       this._schedulePanDrift(pan.pan, resident);
       this._scheduleSwell(swellGain.gain, resident);
       this._scheduleNaturalFade(resident);
@@ -1822,7 +1825,7 @@ class CollageEngine{
         this._stopResidentSources(oldest, t+4.2);
         log('fell loose', oldest.label + ' drifts loose from the nest.', true, { grainId: oldest.id, forager: oldest.forager, kind: 'resident', label: oldest.label, reason: 'cap-eviction' });
       }
-      if(this.onResidentsChanged) this.onResidentsChanged();
+      this._changed();
       return resident;
     } else {
       src.connect(env);
@@ -1857,10 +1860,10 @@ class CollageEngine{
 
       const transient = { id, kind:'transient', source:src, vibrato, gain:env, filt, padEq, duckGain, swellGain, userGain, pan, analyser, meterBuf, label: opts.label || 'unnamed grain', startedAt: now, sourceQuestion: opts.sourceQuestion, forager: opts.forager, muted:false, _volPct:100, _tonePct:hzToTonePct(defaultToneHz), _filterType:'lowpass' };
       this.transients.push(transient);
-      if(this.onResidentsChanged) this.onResidentsChanged();
+      this._changed();
       src.onended = () => {
         this.transients = this.transients.filter(t=> t.id !== id);
-        if(this.onResidentsChanged) this.onResidentsChanged();
+        this._changed();
       };
       return null;
     }
@@ -1885,6 +1888,16 @@ function downmixToMono(ctx, audioBuffer){
     for(let i=0;i<len;i++) out[i] += d[i]/chans;
   }
   return mono;
+}
+
+// How much of the recording a resident's dry side plays from once Size has
+// been dialed: the Size when it's long, but never less than DRY_MIN_SEC (or
+// all there is), so the dry side carries the actual found sound, not a
+// slice short enough to read as a click or a beat. A new arrival plays
+// from its whole kept cut (6-20s, see the forager's rawContext).
+const DRY_MIN_SEC = 4;
+function dryCutSec(grainDurSec, rawContext){
+  return clamp(Math.max(grainDurSec, DRY_MIN_SEC), 0.05, rawContext.duration - 0.01);
 }
 
 function extractGrain(ctx, monoBuffer, startSec, durSec){
@@ -2354,9 +2367,11 @@ class Forager{
   }
 
   paceDelay(){
+    // Quick trips until the nest has a few layers in it, then the Pace dial.
+    if(this.engine.residentCount() < 4) return randRange(3, 8) * 1000;
     const p = paceValue/100;
-    const minS = 45 - p*30; // 45s..15s
-    const maxS = 90 - p*55; // 90s..35s
+    const minS = 30 - p*15; // 30s..15s
+    const maxS = 60 - p*30; // 60s..30s
     return randRange(minS, maxS) * 1000;
   }
   // Backs off further the longer a bad streak continues — a real external
@@ -2453,7 +2468,10 @@ class Forager{
       const mono = downmixToMono(ctx, decoded);
       const [minLen, maxLen] = role.grainRange;
       const grainDur = clamp(randRange(minLen, maxLen), 0.03, Math.max(0.05, mono.duration-0.1));
-      const maxStart = Math.max(0, mono.duration - grainDur - 0.05);
+      // Room for a long dry cut after the grain (see rawContext below), so
+      // the start isn't drawn from the last few seconds of the recording.
+      const contextWant = randRange(6, 20);
+      const maxStart = Math.max(0, mono.duration - Math.max(grainDur, contextWant) - 0.05);
       const startAt = randRange(0, maxStart);
       const grain = extractGrain(ctx, mono, startAt, grainDur);
       stats.collected++;
@@ -2462,7 +2480,7 @@ class Forager{
       // person later dial the raw material's own length up via the
       // Grains-tab Size control (real coherence, not just re-shuffling the
       // TRANSFORMS around a fixed-size grain).
-      const maxContextDur = 6.5;
+      const maxContextDur = 20;
       const contextDur = clamp(mono.duration - startAt - 0.02, 0.05, maxContextDur);
       const rawContext = extractGrain(ctx, mono, startAt, contextDur);
 
@@ -2495,7 +2513,7 @@ class Forager{
         this._done(); return;
       }
 
-      const takeRoot = Math.random() < clamp(0.18 + rating*0.42, 0.12, 0.7);
+      const takeRoot = Math.random() < clamp(0.55 + rating*0.3, 0.5, 0.85);
       const baseLevel = randRange(0.45, 0.7) * normGain * (0.85 + rating*0.3);
       const roleLabelCap = role.label.charAt(0).toUpperCase() + role.label.slice(1);
       // The real recording, once one's actually been found — dest.label is
@@ -2509,7 +2527,7 @@ class Forager{
       // every grain unless someone opened the flyout and dragged it by
       // hand. Randomizing it here means some grains land close to the raw
       // source material instead of always the fully-processed extreme.
-      const effectAmount = randRange(0, 100);
+      const effectAmount = randRange(15, 85);
       const grainObj = this.engine.introduce(processed, { takeRoot, level: baseLevel, label, sourceQuestion: dest, forager: this.name, rawContext, grainDurSec: grainDur, transformName, effectAmount });
       // Rare, unforced easter egg: not something the person triggers, just
       // something that's occasionally already true — a fetched item's own
