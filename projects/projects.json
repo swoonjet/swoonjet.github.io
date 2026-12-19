@@ -1,5 +1,16 @@
 [
  {
+  "title": "Glickarden",
+  "tags": [
+   "Game",
+   "Generative",
+   "Music"
+  ],
+  "desc": "A garden drawn as an endless collage of glyph patches. Walk a small creature through it to eat, push, plant and wake each patch into an ambient score that changes with where you stand.",
+  "url": "https://glickarden.jontoews.com/#amber-orchard-27",
+  "thumb": "glickarden.jpg"
+ },
+ {
   "title": "Heliosphere",
   "tags": [
    "Sonification"
